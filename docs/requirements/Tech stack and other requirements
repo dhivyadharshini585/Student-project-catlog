@@ -1,0 +1,170 @@
+STUDENT PROJECT CATLOG PORTAL
+Requirements Document
+
+1.	TECHNOLOGY STACK
+
+Frontend: React
+Styling: CSS
+State / data: Axios, React Query, Context API
+Backend: Java 17 with Spring Boot
+Database: MongoDB Atlas with Spring Data MongoDB
+Authentication: Spring Security, JWT, BCrypt
+Files and email: Spring Web MultipartFile, Cloudinary, Java Mail Sender
+Testing: JUnit 5, Mockito, MockMvc, Playwright
+API documentation: Swagger UI, SpringDoc OpenAPI
+Deployment: Vercel (frontend), Render (backend), MongoDB Atlas (database)
+Notes on Frontend Libraries
+•	Axios: A JavaScript library used to send HTTP requests from the frontend to the backend.
+•	React Query: A library used to manage, fetch, cache, synchronize and update server-side data in React applications.
+•	Context API: A built-in React feature that allows you to share data between components without passing props manually through every intermediate component.
+
+
+2. Project Description
+Build a portal where students browse fully built software projects, request the one they need, and download it after approval. Admins manage the catalog and review requests. This is your first full-stack application with login, roles, and file handling.
+3. Requirements
+3.1 Identify the Users
+•	Students will visit the application.
+•	Students will use its core features.
+•	Admin manages the application.
+
+3.2 Understand Each User's Needs
+What is the user trying to achieve through the application?
+Student
+•	Case 1: A student is trying to visit the project, check the project details, then if he wants it he can send a request and then can get a download link after the approval.
+•	Case 2: A student can post a project that he/she has done in this portal with proper documents and with no errors. A student can run their project for checking the errors in this portal. And if another student requests this project, he can approve it.
+Admin
+•	An admin manages the complete portal and reviews the requests.
+•	When the approval for the project is approved, admin creates an expirable download link, sends it to the respective student's mail and marks it as delivered.
+•	Manages the catalogs, profiles, users; all the end-to-end management of the portal.
+•	Rejection will be done by the project owner, not by the admin. The admin should only send the expirable download link through mail.
+
+3.3 Information Each User Needs to See
+Student
+•	Can see the random projects in the dashboard and can search projects based on the categories.
+•	Can see who posted the project, and the project owner's profile with all the projects he has done.
+•	Each project shows: project title, about, features, screenshots, a demo video, ratings and reviews, and similar projects on that page.
+•	Can see the project owner's profile with: username, number of projects done, project catalogs posted, and about.
+Admin
+•	The students' information which they entered while creating their profile.
+•	All the project information.
+•	Portal information.
+
+
+4. Functional Requirements
+4.1 How the User Enters the System
+•	Register, login, logout, and forgot password by email.
+•	Two separate logins: student login and admin login.
+
+4.2 How the User Views (Student)
+•	Grid of project cards with image, title, course, technology, and level.
+•	Search, filter by course, technology, and difficulty; sort; pagination.
+•	Detailed page: description, screenshots, tech stack, what is included and how to run.
+•	Project requesting area for the student.
+•	Wishlist, cart, history.
+•	My requests with status and My downloads are also shown in the student dashboard.
+•	Ratings are also shown in the project catalog cards, with the average rating on the card.
+
+4.3 How the User Views (Admin)
+•	Dashboard of analytics for how many projects are currently available, how many students are registered, project requests.
+•	Detailed pages for monitoring: project catalogs, students registered, incoming requests, pending / approved / rejected status of requests; identify inactive, incomplete or problematic records.
+•	Projects, requests, top projects and top courses are also shown in the stats page.
+
+4.4 Search and Find
+•	Users can search a particular username for his projects, or by particular category, particular project name, particular domain.
+•	Users can also use filters while searching, like: recently uploaded, domain, category, difficulty, technology, rated.
+
+4.5 Create or Submit
+•	Student can create the project catalog by the required documents and error-free projects.
+•	Student can submit their project requests for download.
+•	The project, while posting itself, should contain the API document, README, 15 seeded sample projects, and a Playwright test of the full request flow in its repository. So the admin can send the whole repository as a downloadable link in mail.
+
+4.6 Modify
+•	Student can modify their profile information.
+•	While editing the profile, the student can change their password by a verification code through the mail.
+•	Student can modify or update their own projects until the update; the previous version will exist.
+4.7 Delete
+•	A student can delete his project.
+•	A student can delete his project information and should update it.
+•	A student can delete his profile or account with the approval from the portal admin. After approval the account will be deleted.
+•	The admin can delete the project catalog which does not have proper documents and rules. Before the deletion an email will be sent to upload the proper requirements. If not uploaded after 14 days, the project will be deleted by the admin.
+
+4.8 Decisions
+•	A student can decide which project he is going to request.
+•	A student who is the project's owner can decide whether the request can be approved or rejected.
+•	The admin can decide to delete the project when it does not have proper documents and information, or has incorrect information.
+–	Before deleting the project an email will be sent as a warning.
+–	If not updated for 14 days, the project will be deleted by admin.
+•	An account that is no longer used will be sent an email as a warning to secure the account.
+–	If there is no response or no action in the portal after 30 days from the email sent, the account will be deleted permanently with all the projects.
+–	But the downloads and download links approved until that time will remain.
+
+4.9 What Happens After Their Action
+•	A student account with no action for a longer period: an email is sent as "action required". Still no action for 30 days, the account will be deleted by admin.
+•	A project with no proper documents and information, or with errors, will be sent a mail for updating it. If not updated for 14 days, the project will be deleted by the admin.
+•	If the student requests for the project, the project owner will decide to approve or reject the request. If the request is approved, the admin will send a download link, which is expirable, to the requesting student's mail. Else, if rejected, the student gets the mail as "request is rejected".
+
+4.10 Request Status Tracking and Export
+•	The four statuses - Pending, Approved, Rejected, Delivered - are also shown in tracking the request status to the student and the admin.
+•	Every status of the project request will be sent in the mail and also shown in the portal in the tracking page.
+•	Both student and admin can export requests as CSV.
+•	A request chat thread is also available for each request.
+
+
+5. Non-Functional Requirements
+•	API response under 500 ms for list endpoints.
+•	Rate-limit login attempts; sanitize all inputs.
+•	Upload limited by type (images, ZIP) and size.
+•	Download links expire after a short time.
+•	Security like authentication, SQL injection, encryptions.
+
+6. Business Requirements
+•	If the student already logged in to the portal can request a project.
+•	A student can request 6 times for the same project.
+•	Admin can't approve or reject the request.
+•	The project should be error free. It should have proper README and the procedures for how to run it, proper documents about the project.
+•	The request can be rejected when the requested project is unavailable, the requesting student should have a proper profile, if the student requested more than 6 times.
+
+7. Data Requirements
+7.1 Student Registration
+1.	Name
+2.	Username, password
+3.	Mail ID
+4.	Degree, year of study
+5.	Category
+
+7.2 Description of a Project
+•	Title
+•	Category
+•	Tech stack
+•	About
+•	Screenshots, demo video
+•	README
+•	Docs
+•	Ratings
+•	Project file URL
+
+7.3 When a Student Requests a Project
+•	Re-enter mail ID
+•	Short note for the project request
+7.4 Admin Makes a Decision
+•	Counting the days of no action in an account for account deletion.
+•	Title, category, tech stack, about, screenshot, demo video, README, docs, ratings for verifying the project. If it is missing or incorrect, admin can send mail using the requested mail ID.
+•	Counting days: if not updated, the project will be deleted.
+
+7.5 Download Tracking
+•	The request status (Pending, Approved, Rejected, Delivered, as in 4.10) should be tracked until the download link is delivered. The tracking should be shown to the requesting student, with:
+–	Days count
+–	Project title
+
+7.6 If a Student Submits Reviews
+•	Project title
+•	Ratings
+•	Feedback notes
+•	Review only after the download.
+•	Rating scale will be 1 to 5.
+
+7.7 Admin Records
+•	Users
+•	Account started to current date and days for action decisions
+•	Projects, project informations
+•	Managing account usage
