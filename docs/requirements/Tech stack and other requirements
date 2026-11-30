@@ -1,8 +1,9 @@
-STUDENT PROJECT CATLOG PORTAL
-Requirements Document
+Student Project Catalog Portal
 
-1.	TECHNOLOGY STACK
-
+1. Project Description
+Build a portal where students browse fully built software projects, request the one they need, and download it after approval. Admins manage the catalog and review requests. This is your first full-stack application with login, roles, and file handling.
+--------------------------------------
+2. Technology Stack
 Frontend: React
 Styling: CSS
 State / data: Axios, React Query, Context API
@@ -13,15 +14,9 @@ Files and email: Spring Web MultipartFile, Cloudinary, Java Mail Sender
 Testing: JUnit 5, Mockito, MockMvc, Playwright
 API documentation: Swagger UI, SpringDoc OpenAPI
 Deployment: Vercel (frontend), Render (backend), MongoDB Atlas (database)
-Notes on Frontend Libraries
-•	Axios: A JavaScript library used to send HTTP requests from the frontend to the backend.
-•	React Query: A library used to manage, fetch, cache, synchronize and update server-side data in React applications.
-•	Context API: A built-in React feature that allows you to share data between components without passing props manually through every intermediate component.
-
-
-2. Project Description
-Build a portal where students browse fully built software projects, request the one they need, and download it after approval. Admins manage the catalog and review requests. This is your first full-stack application with login, roles, and file handling.
+---------------------------------------
 3. Requirements
+
 3.1 Identify the Users
 •	Students will visit the application.
 •	Students will use its core features.
@@ -29,6 +24,7 @@ Build a portal where students browse fully built software projects, request the 
 
 3.2 Understand Each User's Needs
 What is the user trying to achieve through the application?
+
 Student
 •	Case 1: A student is trying to visit the project, check the project details, then if he wants it he can send a request and then can get a download link after the approval.
 •	Case 2: A student can post a project that he/she has done in this portal with proper documents and with no errors. A student can run their project for checking the errors in this portal. And if another student requests this project, he can approve it.
@@ -48,9 +44,9 @@ Admin
 •	The students' information which they entered while creating their profile.
 •	All the project information.
 •	Portal information.
-
-
+------------------------------------------
 4. Functional Requirements
+
 4.1 How the User Enters the System
 •	Register, login, logout, and forgot password by email.
 •	Two separate logins: student login and admin login.
@@ -77,11 +73,13 @@ Admin
 •	Student can create the project catalog by the required documents and error-free projects.
 •	Student can submit their project requests for download.
 •	The project, while posting itself, should contain the API document, README, 15 seeded sample projects, and a Playwright test of the full request flow in its repository. So the admin can send the whole repository as a downloadable link in mail.
+•	Project validation: before posting, the project owner runs the project and confirms that it is error-free. The owner is responsible for this check. If the admin later finds improper documents, information or errors, the 14-day update rule applies. Students can also run the project in the portal to check for errors.
 
 4.6 Modify
 •	Student can modify their profile information.
 •	While editing the profile, the student can change their password by a verification code through the mail.
 •	Student can modify or update their own projects until the update; the previous version will exist.
+
 4.7 Delete
 •	A student can delete his project.
 •	A student can delete his project information and should update it.
@@ -108,23 +106,24 @@ Admin
 •	Every status of the project request will be sent in the mail and also shown in the portal in the tracking page.
 •	Both student and admin can export requests as CSV.
 •	A request chat thread is also available for each request.
-
-
+---------------------------------
 5. Non-Functional Requirements
+
 •	API response under 500 ms for list endpoints.
 •	Rate-limit login attempts; sanitize all inputs.
 •	Upload limited by type (images, ZIP) and size.
-•	Download links expire after a short time.
-•	Security like authentication, SQL injection, encryptions.
-
+•	Download Link Expiry: The expirable download link remains valid until the student's first successful download. Once the download is successfully completed and recorded, the link becomes invalid and cannot be reused.
+•	Security like authentication, encryptions, protection against NoSQL injection (malicious MongoDB query operators in input), cross-site scripting (XSS) and malicious file uploads.
+----------------------------------
 6. Business Requirements
 •	If the student already logged in to the portal can request a project.
 •	A student can request 6 times for the same project.
 •	Admin can't approve or reject the request.
 •	The project should be error free. It should have proper README and the procedures for how to run it, proper documents about the project.
-•	The request can be rejected when the requested project is unavailable, the requesting student should have a proper profile, if the student requested more than 6 times.
-
+•	The request can be rejected when the requested project is unavailable, the requesting student should have a proper profile.
+-----------------------------------
 7. Data Requirements
+
 7.1 Student Registration
 1.	Name
 2.	Username, password
@@ -146,6 +145,7 @@ Admin
 7.3 When a Student Requests a Project
 •	Re-enter mail ID
 •	Short note for the project request
+
 7.4 Admin Makes a Decision
 •	Counting the days of no action in an account for account deletion.
 •	Title, category, tech stack, about, screenshot, demo video, README, docs, ratings for verifying the project. If it is missing or incorrect, admin can send mail using the requested mail ID.
@@ -168,3 +168,99 @@ Admin
 •	Account started to current date and days for action decisions
 •	Projects, project informations
 •	Managing account usage
+------------------------------
+8. Database Design Rules
+
+8.1 Request Limit
+•	Requests are counted regardless of whether they are Pending, Approved, Rejected or Delivered.
+•	The system blocks the 7th request for the same project automatically; the project owner does not need to reject it.
+•	A student cannot create another request for the same project while an earlier request for it is still Pending. A new request is blocked until the earlier one is Approved, Rejected or Delivered.
+•	Cancelled requests are not counted if cancellation is introduced.
+•	The limit is per student, per project: a student can send at most 6 requests for the same project, counting requests of any status.
+
+8.2 Request Status Workflow
+| Status    | Meaning                                                                                                                                                               |
+|-----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Pending   | Waiting for project owner decision                                                                                                                                     |
+| Approved  | Project owner approved the request                                                                                                                                     |
+| Rejected  | Project owner rejected the request                                                                                                                                     |
+| Delivered | Admin sent the expirable download link by mail. It does not mean the student has downloaded the project; actual downloads are recorded separately in downloads.           |
+
+Workflow: Request created, then Pending. The project owner approves (Approved) or rejects (Rejected). After approval, the admin sends the download link (Delivered).
+•	status_history stores every status change with its timestamp.
+•	rejection_reason is required when the status is Rejected.
+•	decided_at stores the approval or rejection time.
+•	link_sent_at is used for link dispatch; delivered_at is reserved only if delivery has a clearly defined meaning.
+
+8.3 Project Versions
+The versions field is kept in the projects collection. Each version contains:
+•	Version number
+•	File URL
+•	README / documentation snapshot or references
+•	Updated date
+•	Version notes
+Rule: When the owner updates a project, the previous version is preserved instead of overwriting the old file permanently.
+8.4 Account Deletion
+•	Existing fields: delete_requested and delete_approved.
+•	Suggested field: account_status, with possible values active, deletion_requested, deletion_approved and inactive, instead of two booleans.
+•	Rule: A student requests account deletion. The admin reviews and approves it.
+•	When an account is deleted:
+–	Owned projects are deleted with the account.
+–	The student's requests are deleted.
+–	The student's reviews are kept, without the student's name.
+–	The student's download records are deleted.
+•	Other users' records that depend on that account are not automatically deleted, except records tied to the deleted owner's projects, which follow 8.9 (including other students' download records for those projects).
+•	Deletion of an inactive account (30 days after the warning mail) is done by the admin, with no approval step. Approval applies only to a student-requested deletion. Download links already sent to other students remain usable until their first successful download; nothing else of the deleted account is kept.
+
+8.5 Download Tracking
+The downloads collection keeps:
+•	_id
+•	user_id
+•	project_id
+•	request_id
+•	downloaded_at
+The requests collection keeps:
+•	download_token
+•	link_expires_at
+•	link_sent_at
+Rule: Link sent and file downloaded are two separate events. The download record is created or updated only when an actual download is recorded, not merely when the link is sent.
+
+8.6 Reviews
+•	Unique combination: project_id + user_id.
+•	A user can review the same project only once.
+•	Rating must be between 1 and 5.
+•	Only users who have actually downloaded the project are allowed to review it.
+
+8.7 Derived Data
+These are calculated when needed and not stored unnecessarily:
+| Data             | Calculated from       |
+|------------------|-----------------------|
+| Total projects   | Projects collection   |
+| Projects by owner | Projects collection   |
+| Total students   | Users collection      |
+| Pending requests | Requests collection   |
+| Top projects     | Ratings and downloads |
+| Inactivity days  | last_active_at        |
+| Request age      | created_at            |
+| Average rating   | Reviews collection    |
+
+avg_rating and rating_count in projects can remain as cached values for performance, but must be updated whenever a review is added, changed or removed.
+
+8.8 Collection Refinements
+| Collection   | Refinement                                                                                 |
+|--------------|--------------------------------------------------------------------------------------------|
+| users        | Consider account_status instead of deletion booleans                                       |
+| projects     | Preserve version history; keep rating aggregates as cached values if needed                |
+| requests     | Define status transitions; preserve status history; clarify delivery terminology           |
+| downloads    | Track actual downloads separately from link sending                                        |
+| reviews      | Enforce one review per user per project                                                    |
+| wishlist     | Enforce one wishlist entry per user per project                                            |
+| cart         | Enforce one cart entry per user per project                                                |
+| history      | Define exactly what activity it records; avoid duplicating other collections unnecessarily |
+| chat_messages| Keep linked to request and sender                                                          |
+
+8.9 Project Deletion
+When a project is deleted (by its owner, by the admin after the 14-day rule, or with a deleted account):
+•	Pending requests and approved requests whose download link has not been sent are cancelled, and the requesting students are notified by mail.
+•	The project's download records are deleted with the project.
+•	Download links already sent (Delivered requests) remain usable until the student's first successful download, even after the project is deleted. The file is kept until then.
