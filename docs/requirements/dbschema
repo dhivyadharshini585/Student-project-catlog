@@ -1,0 +1,500 @@
+11. Database Schema Design
+
+11.1 Database Overview
+Database: MongoDB Atlas
+Database Type: NoSQL Document Database
+Data Model: Document-oriented
+
+11.2 Collections
+
+| SNO | COLLECTION        | PURPOSE                                                      | EMBEDDED DATA                  |
+|-----|------------------|-------------------------------------------------------------|--------------------------------|
+| 1   | users            | Students and admins, profile, account lifecycle              | none                           |
+| 2   | projects         | Project catalog, rating cache, version history               | versions[], screenshots[], docs |
+| 3   | requests         | Download requests, workflow, link data                       | status_history[]               |
+| 4   | downloads        | Actual completed downloads                                    | none                           |
+| 5   | reviews          | One review per user per project                              | none                           |
+| 6   | wishlist         | Saved projects                                               | none                           |
+| 7   | cart             | Projects chosen for requesting                                | none                           |
+| 8   | history          | Student activity trail                                       | none                           |
+| 9   | chat_messages    | Per-request chat thread                                      | none                           |
+| 10  | verification_codes | Mail codes for reset / password change (supporting)         | none                           |
+| 11  | login_attempts   | Login rate limiting (supporting, optional)                   | none                           |
+| 12  | request_counters | Atomic 6-request quota per student and project (supporting)  | none                           |
+
+
+11.3 Relationships
+
+| RELATIONSHIP                                     | CARDINALITY         | IMPLEMENTED BY                    |
+|--------------------------------------------------|-------------------  |---------------------------------- |
+| users owns projects                              | 1 : N               | projects.owner_id                 |
+| users submits requests                           | 1 : N               | requests.student_id               |
+| users owns requested project (decides)           | 1 : N               | requests.owner_id                 |
+| projects receives requests                       | 1 : N               | requests.project_id               |
+| requests results in download                     | 1 : 0..1            | downloads.request_id (unique)     |
+| users downloads projects                         | N : M via downloads | downloads.user_id, downloads.project_id |
+| projects receives reviews / users writes reviews | 1 : N each          | reviews.project_id, reviews.user_id|
+| users adds to wishlist / cart                    | N : M via link collections | wishlist, cart              |
+| users generates history on projects              | N : M               | history.user_id, history.project_id|
+| requests has chat thread                         | 1 : N               | chat_messages.request_id           |
+| users sends chat messages                        | 1 : N               | chat_messages.sender_id            |
+
+11.4 Enumerations
+
+| ENUM            | VALUES                                                                                          | NOTES                                                                                                                                                                              |
+|-----------------|-------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Role            | STUDENT, ADMIN                                                                                  | Two separate login endpoints, one users collection                                                                                                                                 |
+| AccountStatus   | ACTIVE, DELETION_REQUESTED, DELETION_APPROVED, INACTIVE                                         | Replaces the delete_requested / delete_approved booleans (8.4). INACTIVE = inactivity warning mail sent, 30-day countdown running; the user can still log in and any action returns the account to ACTIVE |
+| RequestStatus   | PENDING, APPROVED, REJECTED, DELIVERED, CANCELLED                                               | First four are from 8.2. CANCELLED is system-only (project deletion, 8.9) and is never counted toward the 6-request limit                                                          |
+| ProjectStatus   | ACTIVE, UPDATE_REQUIRED                                                                          | UPDATE_REQUIRED starts the 14-day rule. Deleted projects are removed (hard delete, see section 5)                                                                                 |
+| Difficulty      | BEGINNER, INTERMEDIATE, ADVANCED                                                                | Used for the "level" on cards and filters                                                                                                                                          |
+| HistoryAction   | VIEWED, REQUESTED, DOWNLOADED                                                                   | Kept small to avoid duplicating other collections                                                                                                                                 |
+| ChatSenderRole  | OWNER, REQUESTER                                                                               | Participants of a request thread                                                                                                                                                   |
+| CodeType        | PASSWORD_RESET, PASSWORD_CHANGE                                                                 | For verification_codes                                                                                                                                                             |
+
+11.5 Collection Definitions
+
+11.5.1 Users
+
+| FIELD               | TYPE                  | REQUIRED | NOTES                                                                                     |
+|---------------------|-----------------------|----------|-------------------------------------------------------------------------------------------|
+| _id                | ObjectId              | yes      | Primary key                                                                               |
+| name               | String                | yes      | Full name                                                                                 |
+| username            | String                | yes      | Unique, stored lowercase, 3-30 chars                                                      |
+| password            | String                | yes      | BCrypt hash only, never returned by the API                                                |
+| email               | String                | yes      | Unique, stored lowercase                                                                  |
+| degree              | String                | students | e.g. B.E, B.Sc                                                                           |
+| year_of_study       | Integer               | students | 1-6                                                                                      |
+| category            | String                | students | Student category from registration                                                         |
+| about               | String                | no       | Shown on the owner profile page                                                           |
+| profile_image_url    | String                | no       | Cloudinary URL                                                                           |
+| role                | Enum Role              | yes      | Default STUDENT                                                                           |
+| account_status      | Enum AccountStatus     | yes      | Default ACTIVE                                                                            |
+| delete_requested_at | Date                  | no       | Set when the student requests deletion                                                     |
+| delete_approved_at  | Date                  | no       | Set when admin approves                                                                   |
+| last_active_at      | Date                  | yes      | Updated on login and meaningful actions. Inactivity days = now - this                     |
+| inactivity_warning_sent_at | Date           | no       | Start of 30-day countdown. Cleared if the user acts                                       |
+| created_at          | Date                  | yes      | Account start date (used for "account started to current date")                            |
+| updated_at          | Date                  | yes      |                                                                                           |
+
+Indexes
+
+| INDEX                                  | OPTIONS | PURPOSE                                  |
+|-----------------------------------     |---------|------------------------------------------|
+| { username: 1 }                        | unique  | Login, owner profile, username search    |
+| { email: 1 }                           | unique  | Login, registration check                |
+| { role: 1, account_status: 1 }         |         | Admin student lists                      |
+| { account_status: 1, last_active_at: 1 } |       | Inactivity scheduler                     |
+| { inactivity_warning_sent_at: 1 }       | partial: field exists | 30-day deletion scheduler |
+
+Rules
+• Number of projects, project catalogs and total students are derived, not stored.
+• Admin accounts are created by seeding, never through public registration.
+• Inactive-account deletion (30 days after warning) needs no approval; student-requested
+deletion needs admin approval (8.4).
+
+11.5.2 Projects
+
+| FIELD                      | TYPE                    | REQUIRED | NOTES                                                                                                      |
+|----------------------------|-------------------------|----------|------------------------------------------------------------------------------------------------------------|
+| _id                        | ObjectId                | yes      |                                                                                                            |
+| owner_id                   | ObjectId → users        | yes      |                                                                                                            |
+| owner_username             | String                  | yes      | Denormalized to support search by username without a join. Updated if the username changes                  |
+| title                      | String                  | yes      |                                                                                                            |
+| category                   | String                  | yes      | Domain / category                                                                                           |
+| course                     | String                  | yes      | For course filter and top courses                                                                           |
+| tech_stack                | String[]                | yes      | e.g. React, Spring Boot                                                                                    |
+| difficulty                 | Enum Difficulty          | yes      |                                                                                                            |
+| about                      | String                  | yes      | Description                                                                                                 |
+| features                   | String[]                | yes      |                                                                                                            |
+| included_items             | String[]                | no       | What is included                                                                                            |
+| how_to_run                | String                  | yes      | Run procedure                                                                                               |
+| screenshots               | Array of {url, public_id} | yes    | At least 1; Cloudinary images                                                                               |
+| demo_video_url            | String                  | no       |                                                                                                            |
+| readme                    | String                  | yes      | README text or URL                                                                                          |
+| docs                      | Object                  | yes      | {api_doc_url, readme_url, playwright_test_included:boolean, test_case_count:integer} (rule: API doc, README, 15 needed samples, Playwright test) |
+| project_file_url          | String                  | yes      | Current version ZIP on Cloudinary                                                                            |
+| current_version           | Integer                 | yes      | Points to the latest entry in versions[]                                                                     |
+| versions                  | Array of Version        | yes      | See below                                                                                                   |
+| avg_rating                | Double                  | yes      | Cached, default 0                                                                                           |
+| rating_count              | Integer                 | yes      | Cached, default 0                                                                                           |
+| download_count            | Integer                 | no       | Optional cache for top projects                                                                              |
+| owner_confirmed_error_free | Boolean                | yes      | Owner's validation confirmation (4.5)                                                                        |
+| validation_confirmed_at   | Date                    | yes      |                                                                                                            |
+| status                    | Enum ProjectStatus      | yes      | Default ACTIVE                                                                                              |
+| update_notice             | Object                  | no       | {reason, sent_at, deadline_at, sent_to_email}; deadline_at = sent_at + 14 days. Cleared when the owner fixes it |
+| created_at / updated_at   | Date                    | yes      |                                                                                                            |
+
+Version (Embedded)
+
+| FIELD            | TYPE    | NOTES                                                    |
+|------------------|---------|----------------------------------------------------------|
+| version_no       | Integer | 1, 2, 3... incremented on each update                   |
+| file_url         | String  | ZIP URL (previous files are never overwritten)            |
+| file_public_id   | String  | Cloudinary public id, needed for cleanup                  |
+| readme_snapshot  | String  | README text or reference                                  |
+| docs_snapshot    | Object  | Docs references at that version                          |
+| version_notes    | String  | What changed                                              |
+| updated_at       | Date    |                                                          |
+
+Indexes
+
+| INDEX                                                                                  | OPTIONS                                                                                         | PURPOSE                       |
+|----------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|-------------------------------|
+| { title: 'text', about: 'text', tech_stack: 'text', category: 'text', owner_username: 'text' } | weights: title 10, tech_stack 5, category 5, owner_username 3, about 1                          | Keyword search                |
+| { owner_id: 1, created_at: -1 }                                                        |                                                                                                 | Owner profile and my projects |
+| { owner_username: 1 }                                                                   |                                                                                                 | Search by username            |
+| { status: 1, category: 1, difficulty: 1, created_at: -1 }                              |                                                                                                 | Filters, 'recently uploaded'  |
+| { tech_stack: 1 }                                                                       | multikey                                                                                        | Technology filter             |
+| { course: 1, status: 1 }                                                                |                                                                                                 | Course filter, top courses   |
+| { avg_rating: -1, rating_count: -1 }                                                    |                                                                                                 | 'Rated' sort, top projects   |
+| { 'update_notice.deadline_at': 1 }                                                      | partial: status = UPDATE_REQUIRED                                                               | 14-day deletion scheduler    |
+
+Pagination uses Pageable with limit/skip on these indexes (list endpoints must respond within 500 ms).
+Random dashboard projects use $sample on the ACTIVE set. Similar projects = same category or
+overlapping tech_stack, excluding the current project.
+
+11.5.3 Requests
+
+| FIELD                | TYPE                | REQUIRED | NOTES                                                                                                                                                                                                                      |
+|----------------------|---------------------|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| _id                  | ObjectId            | yes      |                                                                                                                                                                                                                            |
+| project_id            | ObjectId -> projects | yes     |                                                                                                                                                                                                                            |
+| student_id            | ObjectId -> users   | yes      | Requester                                                                                                                                                                                                                   |
+| owner_id              | ObjectId -> users   | yes      | Project owner, who approves / rejects. Copied at creation                                                                                                                                                                   |
+| project_title         | String              | yes      | Snapshot, used for tracking and mails                                                                                                                                                                                       |
+| project_file_url      | String              | yes      | Snapshot of the latest version file written when the owner approves (empty while Pending) and never changed afterwards, even if the owner updates the project                                                                 |
+| email                 | String              | yes      | Re-entered mail ID; must match the student's account email                                                                                                                                                                  |
+| note                  | String              | no       | Short note, max 500 chars                                                                                                                                                                                                   |
+| request_seq           | Integer             | yes*     | Unique, ever-increasing number allocated from request_counters. It is not limited to 1 to 6 (it can reach 7 or more after cancellations). Unless (family?) when status becomes CANCELLED. The limit of 6 is enforced only by request_counters |
+| status                | Enum RequestStatus  | yes      | Default PENDING                                                                                                                                                                                                             |
+| status_history        | Array of status     | yes      | Every change with timestamp                                                                                                                                                                                                 |
+| rejection_reason      | String              | if REJECTED | Required when rejected                                                                                                                                                                                                   |
+| decided_at            | Date                | no       | Approval or rejection time                                                                                                                                                                                                  |
+| download_token_hash   | String              | no       | SHA-256 of the random single-use token. The raw token only in the mail                                                                                                                                                      |
+| link_expires_at      | Date                | no       | Unused. Links have no time expiry; only link_used_at invalidates them (decision D2)                                                                                                                                         |
+| link_sent_at          | Date                | no       | When admin dispatched the mail; status becomes DELIVERED                                                                                                                                                                    |
+| link_sent_by          | ObjectId -> users   | no       | The admin who sent it                                                                                                                                                                                                       |
+| link_used_at          | Date                | no       | First successful download; link invalid after this                                                                                                                                                                          |
+| delivered_at          | Date                | optional | Reserved (8.2); link_sent_at is authoritative                                                                                                                                                                               |
+| created_at / updated_at | Date              | yes      | Request age = now - created_at                                                                                                                                                                                             |
+
+Indexes
+
+| INDEX                                  | OPTIONS                     | PURPOSE                                              |
+|---------------------------------------|-----------------------------|------------------------------------------------------|
+| { student_id: 1, project_id: 1, request_seq: 1 } | unique, partial: request_seq exists | DB-enforced max 6 requests per student per project, race-safe |
+| { student_id: 1, project_id: 1 }      | unique, partial: status = PENDING | No second request while one is Pending               |
+| { owner_id: 1, status: 1, created_at: -1 } |                         | Owner's incoming requests                            |
+| { student_id: 1, created_at: -1 }      |                             | My requests, tracking                                 |
+| { status: 1, created_at: -1 }          |                             | Admin monitoring, pending/approved/rejected counts   |
+| { project_id: 1, status: 1 }           |                             | Cascades on project deletion                          |
+| { download_token_hash: 1 }              | unique, sparse              | Token lookup on download                              |
+
+Status flow
+
+| FROM                 | TO        | ACTOR            | CONDITIONS                                                                                                                     |
+|----------------------|-----------|------------------|-------------------------------------------------------------------------------------------------------------------------------|
+| (new)                | PENDING   | Student          | Logged in; not owner; project ACTIVE; total requests < 6; no existing PENDING; profile complete; email matches                 |
+| PENDING              | APPROVED  | Project owner only | Sets decision and snapshots the latest file URL and version number into the request                                           |
+| PENDING              | REJECTED  | Project owner only | rejection_reason required; sets decided_at                                                                                   |
+| APPROVED             | DELIVERED | Admin only       | Generates token, sets link_sent_at, sends mail                                                                               |
+| PENDING / APPROVED   | CANCELLED | System           | Project deleted before a link was sent (8.9); request_seq unset                                                              |
+
+The admin never approves or rejects (section 6). Every transition appends to status_history and
+triggers a status mail.
+
+Request limit enforcement
+
+1. Check for an existing PENDING request for the student and project; if one exists, stop.
+2. Allocate a slot atomically with one findOneAndUpdate on request_counters (section 3.11):
+filter { _id: '<student_id>:<project_id>', counted: { $lt: 6 } }, update { $inc: { counted: 1,
+issued: 1 } }, upsert: true, returnDocument: AFTER.
+3. If the call fails with a duplicate-key error, the counter exists and counted is already 6: reject
+with 'limit reached'. The 7th request is blocked without any owner action.
+4. Otherwise set request_seq = issued and insert the request. If the insert fails, give the slot
+back with $inc: { counted: -1 } (or run steps 2 and 4 in one transaction).
+5. The unique indexes on requests stay as a second guard. Two simultaneous submissions
+cannot both pass step 2 once counted reaches 6, and each gets a different issued number.
+
+Counter consistency: Request creation and cancellation must update the request document and
+its request_counters document in one transaction (or an equivalent consistency-safe
+mechanism). A request must never exist without its quota allocation, and cancellation must not
+decrement the counter more than once (guard it with the status change: decrement only when the
+status actually moves to CANCELLED). counted must never go below 0 or above 6.
+
+11.5.4 Downloads
+
+| FIELD          | TYPE             | REQUIRED |
+|----------------|------------------|----------|
+| _id            | ObjectId         | yes      |
+| user_id        | ObjectId -> users | yes     |
+| project_id     | ObjectId -> projects | yes  |
+| request_id     | ObjectId -> requests | yes  |
+| downloaded_at  | Date             | yes      |
+
+Indexes:
+{ request_id: 1 } unique (1 request : 0..1 download);
+{ user_id: 1, downloaded_at: -1 } (My downloads);
+{ user_id: 1, project_id: 1 } (review eligibility);
+{ project_id: 1 } (top projects, cascade delete).
+
+Single-use link flow (atomic)
+1. Hash the incoming token and run a single findAndModify on requests matching
+download_token_hash, status = DELIVERED and link_used_at missing, setting
+link_used_at = now. The link has no time limit (decision D2), so two simultaneous clicks
+cannot both succeed and nothing else can invalidate it.
+2. Stream the file from Cloudinary using the request's project_file_url snapshot (works even if
+the project was deleted).
+3. On success insert the downloads document and add a history entry (DOWNLOADED). If
+the transfer fails to start, clear link_used_at so the student can retry; the link becomes
+invalid only after a successful download.
+
+Download completion handling: The link is permanently invalidated only after the download is
+recorded as successful. If the process fails before completion (transfer error, client disconnect,
+server crash), the request must stay retryable: link_used_at is treated as a claim with a timestamp,
+and a recovery job (or the next attempt) clears a claim that has no matching downloads record
+after a short timeout (for example 15 minutes). Concurrent attempts must never both consume
+the same link. A database transaction cannot make a Cloudinary stream and a MongoDB write
+atomic, so the implementation must handle interrupted downloads explicitly.
+
+11.5.5 Reviews
+
+| FIELD         | TYPE              | REQUIRED | NOTES                                                                 |
+|---------------|-------------------|----------|-----------------------------------------------------------------------|
+| _id           | ObjectId          | yes      |                                                                       |
+| project_id    | ObjectId -> projects | yes   |                                                                       |
+| user_id       | ObjectId -> users | yes*     | Set to null when the reviewer's account is deleted                    |
+| reviewer_name | String            | no       | Display name; removed on account deletion (review is kept anonymous)   |
+| rating        | Integer           | yes      | 1 to 5                                                                |
+| feedback      | String            | no       | Feedback notes, max 1000 chars                                         |
+| created_at / updated_at | Date     | yes      |                                                                       |
+
+Indexes:
+{ project_id: 1, user_id: 1 } unique, partial (partialFilterExpression: { user_id: { $type: 'objectId' } })
+so anonymized reviews with null user_id do not collide; { project_id: 1, created_at: -1 } (project
+reviews page).
+
+Rules
+• Create only if a downloads document exists for (user_id, project_id).
+• Validate 1 <= rating <= 5 in the entity (@Min / @Max) and optionally with a collection
+$jsonSchema validator.
+• On every add, update or delete, recompute projects.avg_rating and projects.rating_count
+with an aggregation on reviews and $set the cached values.
+
+
+11.5.6 wishlist and cart
+
+| FIELD      | TYPE              | REQUIRED | NOTES |
+|------------|-------------------|----------|-------|
+| _id        | ObjectId          | yes      |       |
+| user_id    | ObjectId -> users | yes      |       |
+| project_id | ObjectId -> projects | yes   |       |
+| added_at   | Date              | yes      |       |
+
+Indexes
+{ user_id: 1, project_id: 1 } unique in each collection (one entry per user per project); { project_id:
+1 } for cascade cleanup.
+
+Cart is a pre-request selection list; creating a request from the cart does not remove the entry
+automatically unless the product decides so.
+
+11.5.7 History
+
+Defined narrowly to avoid duplicating requests, downloads and reviews: it records browsing and
+action timeline for the student dashboard.
+
+| FIELD       | TYPE                 | REQUIRED | NOTES                    |
+|-------------|----------------------|----------|---------------------------|
+| _id         | ObjectId             | yes      |                           |
+| user_id     | ObjectId -> users    | yes      |                           |
+| project_id  | ObjectId -> projects | yes      |                           |
+| action_type | Enum HistoryAction   | yes      | VIEWED, REQUESTED, DOWNLOADED |
+| request_id  | ObjectId -> requests | no       | For REQUESTED / DOWNLOADED |
+| created_at  | Date                 | yes      |                           |
+
+Indexes: { user_id: 1, created_at: -1 }; { project_id: 1 }; optional TTL on created_at (e.g. 180 days)
+to keep the collection small.
+
+11.5.8 chat_messages
+
+| FIELD       | TYPE                 | REQUIRED | NOTES                                  |
+|-------------|----------------------|----------|----------------------------------------|
+| _id         | ObjectId             | yes      |                                        |
+| request_id  | ObjectId -> requests | yes      |                                        |
+| sender_id   | ObjectId -> users    | yes      | Must be the request's student_id or owner_id |
+| sender_role | Enum ChatSenderRole  | yes      |                                        |
+| message     | String               | yes      | Sanitized (XSS), max 1000 chars        |
+| sent_at     | Date                 | yes      |                                        |
+
+Indexes: { request_id: 1, sent_at: 1 } (load a thread in order); { sender_id: 1 }.
+
+11.5.9 verification_codes
+
+For forgot password and the mail code needed to change a password while editing the profile
+
+| FIELD       | TYPE              | NOTES                                      |
+|-------------|-------------------|--------------------------------------------|
+| _id         | ObjectId          |                                            |
+| user_id     | ObjectId -> users |                                            |
+| type        | Enum CodeType     |                                            |
+| code_hash   | String            | BCrypt / SHA-256 of the 6-digit code        |
+| attempts    | Integer           | Max 5 tries                                |
+| expires_at  | Date              | TTL index (expires_at: 1) with expireAfterSeconds: 0 |
+| created_at  | Date              |                                            |
+
+Index: { user_id: 1, type: 1 }.
+Codes are single-use: the document is deleted after a successful check or after 5 failed attempts,
+and a new code replaces any earlier one for the same user and type (make the index above
+unique).
+
+11.5.10 login_attempts (supporting, optional)
+
+Used for login rate limiting (section 5 non-functional). Can be replaced by an in-memory limiter
+(e.g. Bucket4j) if a single backend instance is used.
+
+| FIELD      | TYPE    | NOTES                              |
+|------------|---------|------------------------------------|
+| key        | String  | username + IP                      |
+| count      | Integer | Failed attempts in the window       |
+| locked_until | Date  | Optional lock                      |
+| expires_at | Date    | TTL index                         |
+
+Index: { key: 1 } unique.
+
+11.5.11 request_counters (supporting)
+
+Atomic per-student, per-project request quota (8.1). One document per student and project,
+created on the first request.
+
+| FIELD      | TYPE    | NOTES                                                                                       |
+|------------|---------|---------------------------------------------------------------------------------------------|
+| _id        | String  | <student_id>:<project_id>                                                                   |
+| student_id | ObjectId |                                                                                             |
+| project_id | ObjectId |                                                                                             |
+| counted    | Integer | Requests counting toward the limit (0 to 6). Decremented only when a request is cancelled    |
+| issued     | Integer | Ever-increasing source of request_seq, never reused                                          |
+
+Indexes: { project_id: 1 } (deleted with the project) and { student_id: 1 } (deleted with the account).
+
+11.6 Derived Data (not stored)
+
+| DATA                                  | CALCULATED FROM                                              |
+|---------------------------------------|--------------------------------------------------------------|
+| Total projects, projects by owner      | projects count / group by owner_id                            |
+| Total students                        | users where role = STUDENT                                   |
+| Pending requests, status counts        | requests group by status                                      |
+| Top projects                          | Aggregation on reviews (rating) and downloads (count)         |
+| Top courses                           | projects.course joined with request / download counts         |
+| Inactivity days                       | now - users.last_active_at                                   |
+| Request age (days count)              | now - requests.created_at                                    |
+| Account age                           | now - users.created_at                                       |
+| Days left on the 14-day rule           | projects.update_notice.deadline_at - now                      |
+| Owner profile: number of projects      | projects count by owner_id                                    |
+
+Cached exceptions: projects.avg_rating, projects.rating_count (and optional download_count),
+updated on every related write.
+
+11.7 Deletion and Cascade Rules
+
+11.7.1 Project deletion (owner, admin after 14 days, or owner account deletion)
+
+| DATA                                                       | ACTION                                                                                                                 |
+|------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------|
+| requests with PENDING, or APPROVED with no link sent       | Set CANCELLED, unset request_seq, append status_history, mail the requesting students                                  |
+| requests with DELIVERED                                    | Kept untouched; the link works until first download using the snapshot project_file_url                                |
+| Cloudinary file of the delivered version                    | Kept until link_used_at is set, then removed by a cleanup job                                                         |
+| Other Cloudinary files (screenshots, older versions)        | Deleted                                                                                                               |
+| downloads for the project                                   | Deleted                                                                                                               |
+| reviews, wishlist, cart, history for the project            | Deleted                                                                                                               |
+| chat_messages of cancelled requests                         | Kept with the request record until the request is purged (cancelled requests are purged after a retention period)      |
+
+The projects document itself is hard deleted. Because delivered requests carry snapshots
+(project_title, project_file_url), nothing depends on it.
+
+11.7.2 Account deletion (student-requested and approved, or inactive for 30 days after
+warning
+
+| DATA                                              | ACTION                                                                                                  |
+|--------------------------------------------------|--------------------------------------------------------------------------------------------------------|
+| users document                                   | Deleted                                                                                               |
+| Owned projects                                   | Deleted using the project deletion rules above (including other students' download records for them)     |
+| The student's own requests (as requester)        | Deleted, including their chat messages                                                                  |
+| The student's downloads                          | Deleted                                                                                               |
+| The student's reviews                            | Kept: user_id and reviewer_name set to null                                                            |
+| wishlist, cart, history, verification_codes       | Deleted                                                                                               |
+| Delivered links already sent to other students   | Remain usable until first download                                                                     |
+
+Deletion runs in a service method; use a MongoDB multi-document transaction (Atlas supports
+them) for the database part, and clean Cloudinary after commit.
+
+11.7.3 Reference to deleted users
+Retained records can point to users who no longer exist. Display code must treat a missing user
+as 'Deleted user'.
+
+| RECORD                                                              | HANDLING                                                                                                                                    |
+|---------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------|
+| Delivered request, owner_id                                         | Kept as a dangling id. Add a snapshot field owner_username on the request at creation so the UI needs no lookup                            |
+| Chat messages on a retained Delivered request, sent by the deleted owner | Kept; sender_id set to null and the snapshot sender_username shown as 'Deleted user'                                                      |
+| Requests and chat of a deleted requester                            | Deleted together (5.2)                                                                                                                     |
+| link_sent_by (admin)                                                | Admins are seeded and cannot be deleted by the student flows. If an admin is ever removed, keep the id; the UI shows 'Admin'               |
+| chat_messages                                                       | Add the snapshot field sender_username at send time                                                                                         |
+
+
+11.8 Scheduled Jobs (database driven)
+
+| JOB                     | QUERY                                                                                      | ACTION                                                                                           |
+|-------------------------|---------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
+| Inactivity warning     | account_status = ACTIVE and last_active_at < now - threshold (configurable)                  | Mail 'action required'; set account_status = INACTIVE, inactivity_warning_sent_at               |
+| Inactive account deletion | INACTIVE and inactivity_warning_sent_at < now - 30 days                                   | Delete per 5.2. If the user acts earlier, reset to ACTIVE and clear the warning                  |
+| Project update deadline | status = UPDATE_REQUIRED and update_notice.deadline_at < now                                | Delete per 5.1                                                                                   |
+| Used-link file cleanup | requests with link_used_at set whose project no longer exists                               | Remove retained file                                                                            |
+
+11.9 Example Documents
+
+Requests
+
+{
+ "_id": "ObjectId('66f0...')",
+ "project_id": "ObjectId('66ea...')",
+ "student_id": "ObjectId('66e1...')",
+ "owner_id": "ObjectId('66e2...')",
+ "project_title": "Library Management System",
+ "project_file_url": "https://res.cloudinary.com/.../lms_v2.zip",
+ "email": "student@example.com",
+ "note": "Need this for my final-year reference.",
+ "request_seq": 1,
+ "status": "DELIVERED",
+ "status_history": [
+ { "status": "PENDING", "changed_at": "2026-12-01T09:00:00Z", "changed_by": "student" },
+ { "status": "APPROVED", "changed_at": "2026-12-02T10:30:00Z", "changed_by": "owner" },
+ { "status": "DELIVERED", "changed_at": "2026-12-02T14:00:00Z", "changed_by": "admin" }
+ ],
+ "decided_at": "2026-12-02T10:30:00Z",
+ "download_token_hash": "sha256...",
+ "snapshot_version": 2,
+ "link_sent_at": "2026-12-02T14:00:00Z",
+ "link_used_at": null
+}
+
+
+Projects
+
+{
+ "owner_id": "ObjectId('66e2...')",
+ "owner_username": "arun_dev",
+ "title": "Library Management System",
+ "category": "Web Application",
+ "course": "B.E CSE",
+ "tech_stack": ["React", "Spring Boot", "MongoDB"],
+ "difficulty": "INTERMEDIATE",
+ "docs": { "api_doc_url": "...", "playwright_test_included": true, "seeded_sample_count": 15 },
+ "current_version": 2,
+ "versions": [
+ { "version_no": 1, "file_url": "...v1.zip", "version_notes": "Initial release", "updated_at": "..." },
+ { "version_no": 2, "file_url": "...v2.zip", "version_notes": "Fixed login bug", "updated_at": "..." }
+ ],
+ "avg_rating": 4.5,
+ "rating_count": 8,
+ "status": "ACTIVE"
+}
